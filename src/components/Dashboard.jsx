@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Anchor, Settings as SettingsIcon, LogOut } from "lucide-react";
-import { supabase } from "../lib/supabase";
+import { doc, getDoc, setDoc, collection, getDocs, addDoc } from "firebase/firestore";
+import { signOut } from "firebase/auth";
+import { db, auth } from "../lib/firebase";
 import { daysSince, toDateKey, MILESTONES } from "../lib/dates";
 import MilestoneTrail from "./MilestoneTrail";
 import Metrics from "./Metrics";
 import CheckIn from "./CheckIn";
 import History from "./History";
+import Notes from "./Notes";
 import Settings from "./Settings";
 
 const DEFAULT_PROFILE = {
@@ -15,11 +18,12 @@ const DEFAULT_PROFILE = {
   minutes_per_day: 0,
 };
 
-export default function Dashboard({ session }) {
-  const userId = session.user.id;
+export default function Dashboard({ user }) {
+  const userId = user.uid;
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState(DEFAULT_PROFILE);
   const [entriesByDate, setEntriesByDate] = useState({});
+  const [notes, setNotes] = useState([]);
   const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
@@ -30,47 +34,55 @@ export default function Dashboard({ session }) {
   async function loadData() {
     setLoading(true);
 
-    const { data: profileRow } = await supabase
-      .from("profiles")
-      .select("*")
-      .eq("id", userId)
-      .maybeSingle();
+    const profileRef = doc(db, "profiles", userId);
+    const profileSnap = await getDoc(profileRef);
 
-    if (profileRow) {
-      setProfile(profileRow);
+    if (profileSnap.exists()) {
+      setProfile(profileSnap.data());
     } else {
-      // First time in — create a profile row with sensible defaults.
-      const initial = { id: userId, ...DEFAULT_PROFILE };
-      await supabase.from("profiles").insert(initial);
-      setProfile(initial);
+      await setDoc(profileRef, DEFAULT_PROFILE);
+      setProfile(DEFAULT_PROFILE);
     }
 
-    const { data: checkins } = await supabase
-      .from("checkins")
-      .select("*")
-      .eq("user_id", userId);
-
+    const checkinsRef = collection(db, "users", userId, "checkins");
+    const checkinsSnap = await getDocs(checkinsRef);
     const map = {};
-    (checkins || []).forEach((row) => {
-      map[row.date] = row;
+    checkinsSnap.forEach((d) => {
+      map[d.id] = d.data();
     });
     setEntriesByDate(map);
+
+    const notesRef = collection(db, "users", userId, "notes");
+    const notesSnap = await getDocs(notesRef);
+    const notesList = [];
+    notesSnap.forEach((d) => {
+      notesList.push({ id: d.id, ...d.data() });
+    });
+    setNotes(notesList);
 
     setLoading(false);
   }
 
   async function saveProfile(updated) {
-    const payload = { ...updated, id: userId };
-    await supabase.from("profiles").upsert(payload);
-    setProfile(payload);
+    const profileRef = doc(db, "profiles", userId);
+    await setDoc(profileRef, updated);
+    setProfile(updated);
     setShowSettings(false);
   }
 
   async function saveCheckIn({ mood, urge, note }) {
     const dateKey = toDateKey(new Date());
-    const payload = { user_id: userId, date: dateKey, mood, urge, note };
-    await supabase.from("checkins").upsert(payload, { onConflict: "user_id,date" });
+    const payload = { mood, urge, note };
+    const checkinRef = doc(db, "users", userId, "checkins", dateKey);
+    await setDoc(checkinRef, payload);
     setEntriesByDate((prev) => ({ ...prev, [dateKey]: payload }));
+  }
+
+  async function saveNote(text) {
+    const notesRef = collection(db, "users", userId, "notes");
+    const payload = { text, createdAt: Date.now() };
+    const docRef = await addDoc(notesRef, payload);
+    setNotes((prev) => [...prev, { id: docRef.id, ...payload }]);
   }
 
   const days = useMemo(() => daysSince(profile.start_date), [profile.start_date]);
@@ -104,7 +116,7 @@ export default function Dashboard({ session }) {
               <SettingsIcon size={16} className="text-dim" />
             </button>
             <button
-              onClick={() => supabase.auth.signOut()}
+              onClick={() => signOut(auth)}
               className="p-2 rounded-full bg-surface border border-border"
             >
               <LogOut size={16} className="text-dim" />
@@ -142,6 +154,8 @@ export default function Dashboard({ session }) {
         <Metrics days={days} moneySaved={moneySaved} hoursSaved={hoursSaved} currency={profile.currency} />
 
         <CheckIn todayEntry={entriesByDate[todayKey]} onSave={saveCheckIn} />
+
+        <Notes notes={notes} onAdd={saveNote} />
 
         <History entriesByDate={entriesByDate} />
       </div>

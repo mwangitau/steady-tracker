@@ -1,0 +1,20 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Each user has one profile doc, keyed by their own uid.
+    match /profiles/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Everything else personal to a user — daily check-ins
+    // (users/{uid}/checkins/{date}) and the free-form notes journal
+    // (users/{uid}/notes/{noteId}) — lives under their own path. Path-based
+    // rules mean nobody can read or write another user's data, and list
+    // queries just work — no per-document field checks needed.
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}

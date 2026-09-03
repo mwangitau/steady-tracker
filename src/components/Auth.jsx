@@ -1,6 +1,9 @@
 import React, { useState } from "react";
 import { Anchor } from "lucide-react";
-import { supabase } from "../lib/supabase";
+import { sendSignInLinkToEmail } from "firebase/auth";
+import { auth } from "../lib/firebase";
+
+export const EMAIL_STORAGE_KEY = "steady:emailForSignIn";
 
 export default function Auth() {
   const [email, setEmail] = useState("");
@@ -12,15 +15,16 @@ export default function Auth() {
     if (!email) return;
     setStatus("sending");
     setErrorMsg("");
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: window.location.origin },
-    });
-    if (error) {
-      setStatus("error");
-      setErrorMsg(error.message);
-    } else {
+    try {
+      await sendSignInLinkToEmail(auth, email, {
+        url: window.location.origin,
+        handleCodeInApp: true,
+      });
+      window.localStorage.setItem(EMAIL_STORAGE_KEY, email);
       setStatus("sent");
+    } catch (err) {
+      setStatus("error");
+      setErrorMsg(err.message);
     }
   }
 
